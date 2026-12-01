@@ -41,7 +41,10 @@ Dateien im Repository ersetzen und in `sw.js` die Zeile `const VERSION = "wortsc
 
 Vokabel-Listen (CSV) liegen in einem **privaten** GitHub-Repository `swerner22/wortschatz-vokabeln`. Die App auf dem Tablet holt neue oder geänderte Dateien beim Öffnen von selbst ab, höchstens alle 5 Minuten. Mit „Ich → Jetzt abrufen“ geht es sofort.
 
-- **Eine Liste pro Datei:** Jede CSV wird in der App eine eigene Liste. Beginnt der Dateiname mit einer Zahl, heißt die Liste „Vokabeln: Seite …“, z. B. `221_Vokabeln.csv` → „Vokabeln: Seite 221“. Ordner im Repository spielen keine Rolle.
+- **Aufbau in der App:** Klasse (5–13) → Unit (1, 2, …) → Listen. Unter „Wörter“ und „Üben“ wählt man oben die Klasse. Jede Unit lässt sich aufklappen und als Ganzes oder Seite für Seite üben.
+- **Eine Liste pro Datei:** Jede CSV wird eine eigene Liste. Beginnt der Dateiname mit einer Zahl, heißt die Liste „Vokabeln: Seite …“.
+- **Ordner bestimmen Klasse und Unit:** `5. Klasse/Unit 2/230_Vokabeln.csv` (oder `Klasse 5/Unit 2/…`) → Klasse 5 · Unit 2. Nur `Unit 2/…` → Unit 2 der auf dem Gerät gewählten Klasse. Dateien ganz ohne Ordner landen wie bisher in Klasse 5 · Unit 1.
+- **Von Hand zuordnen:** In der App eine Liste öffnen, Stift antippen, Klasse und Unit wählen. Diese Zuordnung bleibt, auch wenn die Datei später aktualisiert wird.
 - **Format:** wie bei der Sammel-Eingabe, Kopfzeile `Englisch;Deutsch;Erläuterung` erlaubt.
 - **Änderungen:** Wird eine Datei geändert, übernimmt die App neue Wörter und korrigierte Übersetzungen. Der Lernstand bleibt erhalten. Aus der Datei gelöschte Wörter bleiben in der App.
 - **Lese-Schlüssel:** Das Tablet braucht einmalig einen GitHub-Token mit reinem Lesezugriff auf nur dieses Repository. Er wird nur auf dem Tablet gespeichert und ist nicht in Sicherungsdateien enthalten.

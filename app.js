@@ -21,10 +21,7 @@
 
   /* ---------- Daten ---------- */
   function freshState() {
-    const units = [
-      { id: "u-welcome", title: "Welcome", group: "buch", active: true },
-      ...[1, 2, 3, 4, 5].map((n) => ({ id: "u-" + n, title: "Unit " + n, group: "buch", active: true }))
-    ];
+    const units = [];
     const words = [];
     const t = today();
     (window.STARTER_PACKS || []).forEach((p, i) => {
@@ -35,7 +32,7 @@
     return {
       version: 1,
       profile: { name: "", coins: 0, streak: 0, lastDay: null },
-      settings: { rate: 0.9, autoSpeak: true, lastUnit: "u-welcome", quiz: { source: "due", mode: "mix", dir: "mix", len: 10 } },
+      settings: { rate: 0.9, autoSpeak: true, klasse: 5, lastUnit: "", quiz: { source: "due", mode: "mix", dir: "mix", len: 10 } },
       units, words, log: {}
     };
   }
@@ -54,6 +51,24 @@
   function migrate() {
     S.verbStats = S.verbStats || {};
     S.settings.vt = S.settings.vt || { set: "basic", mode: "both" };
+    S.settings.klasse = S.settings.klasse || 5;
+    // Ab Version 9: Jede Liste im Englischbuch gehört zu einer Klasse (k) und einer Unit (n, 0 = ohne Unit).
+    if (S.structure !== 2) {
+      const usedBy = (id) => S.words.some((w) => w.unit === id);
+      S.units = S.units.filter((u) => !(u.group === "buch" && /^(u-welcome|u-[1-5])$/.test(u.id) && !usedBy(u.id)));
+      S.units.forEach((u) => {
+        if (u.group !== "buch" || u.k) return;
+        u.k = 5;
+        const m = u.title.match(/^\s*unit\s*(\d+)\s*$/i);
+        if (m) { u.n = Number(m[1]); u.title = "Eigene Wörter"; }
+        else u.n = 1; // bisher hochgeladene Vokabeln gehören zu Unit 1
+        const w = S.words.find((x) => x.unit === u.id && x.src);
+        if (w && !u.src) u.src = w.src;
+      });
+      if (!unitById(S.settings.quiz.source) && S.settings.quiz.source !== "due") S.settings.quiz.source = "due";
+      if (!unitById(S.settings.lastUnit)) S.settings.lastUnit = "";
+      S.structure = 2;
+    }
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(S)); }
@@ -62,12 +77,29 @@
   save();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
-  const unitById = (id) => S.units.find((u) => u.id === id);
-  // Reihenfolge im Buch: "Welcome" zuerst, sonst nach Namen mit Zahlen in natürlicher Reihenfolge
-  // ("Vokabeln: Seite 214" vor "Vokabeln: Seite 221", "Unit 2" vor "Unit 10")
-  const unitRank = (u) => (/^\s*welcome/i.test(u.title) ? 0 : 1);
-  const unitOrder = (a, b) => unitRank(a) - unitRank(b) || a.title.localeCompare(b.title, "de", { numeric: true, sensitivity: "base" });
+  function unitById(id) { return S.units.find((u) => u.id === id); }
+  // Struktur: Klasse (5–13) → Unit (1, 2, …) → Listen (z. B. "Vokabeln: Seite 221")
+  const CLASSES = [5, 6, 7, 8, 9, 10, 11, 12, 13];
+  // Listen mit Seitenzahl zuerst und nach Seite sortiert, danach z. B. "Eigene Wörter"
+  const listRank = (u) => (/seite\s*\d+/i.test(u.title) ? 0 : 1);
+  const unitOrder = (a, b) => (a.k || 0) - (b.k || 0) || (a.n || 0) - (b.n || 0) || listRank(a) - listRank(b) || a.title.localeCompare(b.title, "de", { numeric: true, sensitivity: "base" });
   const bookUnits = () => S.units.filter((u) => u.group === "buch").sort(unitOrder);
+  const listsOf = (k, n) => bookUnits().filter((u) => u.k === k && (u.n || 0) === n);
+  const unitWordsOf = (k, n) => { const ids = new Set(listsOf(k, n).map((u) => u.id)); return S.words.filter((w) => ids.has(w.unit)); };
+  const unitLabel = (n) => (n ? "Unit " + n : "Ohne Unit");
+  // Units einer Klasse: mindestens 1–5, plus alle, in denen schon Listen liegen
+  function unitNumbers(k) {
+    const have = new Set(S.units.filter((u) => u.group === "buch" && u.k === k).map((u) => u.n || 0));
+    const max = Math.max(5, ...[...have].filter((n) => n > 0));
+    const nums = []; for (let n = 1; n <= max; n++) nums.push(n);
+    if (have.has(0)) nums.push(0);
+    return nums;
+  }
+  const shortTitle = (t) => t.replace(/^vokabeln:\s*seite\s*/i, "S. ");
+  const listPath = (u) => (u && u.group === "buch" ? "Klasse " + u.k + " · " + unitLabel(u.n || 0) : "Extra-Wortschatz");
+  function classSelect(id) {
+    return `<label class="kl-sel"><span class="sr">Klasse</span><select id="${id}">${CLASSES.map((k) => `<option value="${k}" ${k === S.settings.klasse ? "selected" : ""}>Klasse ${k}</option>`).join("")}</select></label>`;
+  }
   const wordsOf = (id) => S.words.filter((w) => w.unit === id);
   const activeWords = () => { const act = new Set(S.units.filter((u) => u.active).map((u) => u.id)); return S.words.filter((w) => act.has(w.unit)); };
   const dueWords = () => { const t = today(); return activeWords().filter((w) => w.due <= t); };
@@ -221,15 +253,28 @@
 
   /* ---------- Üben (Einstellungen) ---------- */
   function vUeben() {
-    const q = S.settings.quiz;
+    const q = S.settings.quiz, k = S.settings.klasse;
     const due = dueWords().length;
-    const unitsWithWords = [...bookUnits(), ...S.units.filter((u) => u.group !== "buch")].filter((u) => wordsOf(u.id).length);
     if (!S.words.length) return `<div class="stack"><h1>Üben</h1>${emptyWords()}</div>`;
-    const chip = (key, val, label) => `<button class="chip" data-a="qset" data-k="${key}" data-v="${esc(val)}" aria-pressed="${String(q[key]) === String(val)}">${label}</button>`;
+    const chip = (key, val, label, cls) => `<button class="chip ${cls || ""}" data-a="qset" data-k="${key}" data-v="${esc(val)}" aria-pressed="${String(q[key]) === String(val)}">${label}</button>`;
+    const units = unitNumbers(k).filter((n) => unitWordsOf(k, n).length);
+    // Ausgewählte Unit (auch wenn eine einzelne Liste daraus gewählt ist)
+    const selList = unitById(q.source);
+    const selUnit = String(q.source).startsWith("u:") ? Number(q.source.split(":")[2]) : (selList && selList.group === "buch" && selList.k === k ? (selList.n || 0) : null);
+    const unitBlocks = units.map((n) => {
+      const lists = listsOf(k, n).filter((u) => wordsOf(u.id).length);
+      const open = selUnit === n;
+      return `<div class="q-unit">${chip("source", "u:" + k + ":" + n, "Ganze " + unitLabel(n) + " (" + unitWordsOf(k, n).length + ")")}
+        ${open && lists.length > 1 ? `<div class="chips q-lists">${lists.map((u) => chip("source", u.id, esc(shortTitle(u.title)) + " (" + wordsOf(u.id).length + ")", "small")).join("")}</div>` : ""}</div>`;
+    }).join("");
+    const extras = S.units.filter((u) => u.group === "extra" && wordsOf(u.id).length);
     return `<div class="stack">
-      <h1>Üben</h1>
+      <div class="row between wrap"><h1>Üben</h1>${classSelect("klasse-sel")}</div>
       <div class="panel stack"><h3>Was möchtest du üben?</h3>
-        <div class="chips">${chip("source", "due", "Fällige Wörter (" + due + ")")}${unitsWithWords.map((u) => chip("source", u.id, esc(u.title) + " (" + wordsOf(u.id).length + ")")).join("")}</div></div>
+        <div class="chips">${chip("source", "due", "Fällige Wörter (" + due + ")")}</div>
+        ${units.length ? `<p class="muted small">Englischbuch, Klasse ${k}. Tippe auf eine Unit, dann kannst du auch einzelne Seiten wählen.</p>${unitBlocks}` : `<p class="muted small">In Klasse ${k} gibt es noch keine Vokabeln.</p>`}
+        ${extras.length ? `<details class="q-extra" ${selList && selList.group === "extra" ? "open" : ""}><summary>Extra-Wortschatz</summary><div class="chips">${extras.map((u) => chip("source", u.id, esc(u.title) + " (" + wordsOf(u.id).length + ")", "small")).join("")}</div></details>` : ""}
+      </div>
       <div class="panel stack"><h3>Wie?</h3>
         <div class="chips">${chip("mode", "mix", "Gemischt")}${chip("mode", "card", "Karteikarte")}${chip("mode", "choice", "Auswählen")}${chip("mode", "type", "Schreiben")}</div></div>
       <div class="panel stack"><h3>In welche Richtung?</h3>
@@ -244,10 +289,11 @@
     const q = S.settings.quiz; source = source || q.source;
     let pool;
     if (source === "due") pool = dueWords();
+    else if (String(source).startsWith("u:")) { const [, k, n] = source.split(":").map(Number); pool = unitWordsOf(k, n); }
     else pool = wordsOf(source);
     if (!pool.length) {
       if (source === "due") { toast("Gerade ist nichts fällig. Wähl eine Unit aus."); go("ueben"); }
-      else toast("In dieser Unit stehen noch keine Wörter.");
+      else toast("Hier stehen noch keine Wörter.");
       return;
     }
     // Wörter aus niedrigen Fächern zuerst, sonst zufällig
@@ -404,12 +450,32 @@
     const u = showUnit ? unitById(w.unit) : null;
     return `<li class="word"><button class="iconbtn" data-a="say" data-t="${esc(w.en)}" aria-label="${esc(w.en)} vorlesen">${I.speaker}</button>
       <div class="w"><div class="en" lang="en">${esc(w.en)}</div><div class="de">${esc(w.de)}</div>${w.ex ? `<div class="ex" lang="en">${esc(w.ex)}</div>` : ""}
-      ${u ? `<div class="small muted">${esc(u.title)}</div>` : ""}</div>
+      ${u ? `<div class="small muted">${esc(listPath(u))} · ${esc(u.title)}</div>` : ""}</div>
       <span class="dots" style="--c:${BOX_COLORS[w.box - 1]}" title="Fach ${w.box}">${dots}</span>
       <button class="iconbtn" data-a="edit" data-id="${w.id}" aria-label="${esc(w.en)} bearbeiten">${I.edit}</button></li>`;
   }
+  const openUnits = new Set();
+  const closedUnits = new Set();
+  function unitBox(k, n) {
+    const lists = listsOf(k, n); const ws = unitWordsOf(k, n); const c = boxCounts(ws);
+    const key = k + ":" + n;
+    const open = lists.length && (openUnits.has(key) || (!closedUnits.has(key) && n === firstUnitWithLists(k)));
+    const bar = ws.length ? c.map((x, i) => `<i style="width:${(x / ws.length) * 100}%;background:${BOX_COLORS[i]}"></i>`).join("") : "";
+    return `<section class="ubox ${open ? "open" : ""} ${lists.length ? "" : "empty-u"}">
+      <div class="ubox-head">
+        <button class="ubox-t" data-a="toggle-unit" data-key="${key}" ${lists.length ? "" : "disabled"} aria-expanded="${!!open}">
+          <span class="name">${unitLabel(n)}</span>
+          <span class="sub">${ws.length ? ws.length + (ws.length === 1 ? " Wort" : " Wörter") + " · " + lists.length + (lists.length === 1 ? " Liste" : " Listen") + (c[4] ? " · " + c[4] + " sitzen fest" : "") : "Noch keine Vokabeln"}</span>
+          ${ws.length ? `<span class="bar">${bar}</span>` : ""}
+        </button>
+        ${ws.length ? `<button class="btn small-btn" data-a="practice-u" data-key="${key}">Üben</button>` : `<button class="linkbtn" data-a="new-unit" data-k="${k}" data-n="${n}">Liste anlegen</button>`}
+      </div>
+      ${open ? `<ul class="unitlist inner">${lists.map(unitRow).join("")}</ul>` : ""}
+    </section>`;
+  }
+  function firstUnitWithLists(k) { const n = unitNumbers(k).find((x) => listsOf(k, x).length); return n === undefined ? -1 : n; }
   function vWoerter() {
-    const book = bookUnits();
+    const k = S.settings.klasse;
     const extra = S.units.filter((u) => u.group === "extra");
     let list;
     if (search.trim()) {
@@ -418,8 +484,9 @@
       list = hits.length ? `<ul class="wordlist">${hits.slice(0, 80).map((w) => wordRow(w, true)).join("")}</ul>`
         : `<div class="empty"><p>„${esc(search)}“ steht noch nicht drin.</p><p style="margin-top:14px"><button class="btn" data-a="add" data-en="${esc(search)}">Als neues Wort eintragen</button></p></div>`;
     } else {
-      list = `<div class="group-title"><h2>Mein Englischbuch</h2><span class="row"><button class="linkbtn" data-a="bulk">Viele Wörter eintragen</button><button class="linkbtn" data-a="new-unit">Unit hinzufügen</button></span></div>
-        <ul class="unitlist">${book.map(unitRow).join("")}</ul>
+      list = `<div class="group-title"><h2>Mein Englischbuch</h2>${classSelect("klasse-sel")}</div>
+        <div class="row wrap" style="margin-top:10px"><button class="linkbtn" data-a="bulk">Viele Wörter eintragen</button><button class="linkbtn" data-a="new-unit" data-k="${k}">Liste hinzufügen</button></div>
+        <div class="uboxes">${unitNumbers(k).map((n) => unitBox(k, n)).join("")}</div>
         ${extra.length ? `<div class="group-title"><h2>Extra-Wortschatz</h2></div>
         <p class="muted small" style="margin-top:6px">Grundwortschatz für die 5. Klasse. Schalte ein, was du mitüben willst.</p>
         <ul class="unitlist">${extra.map(unitRow).join("")}</ul>` : ""}`;
@@ -434,9 +501,9 @@
     const ws = wordsOf(u.id).sort((a, b) => a.created - b.created);
     return `<div class="stack">
       <div class="row"><button class="iconbtn" data-go="woerter" aria-label="Zurück">${I.back}</button>
-        <h1 style="flex:1">${esc(u.title)}</h1>
-        <button class="iconbtn" data-a="edit-unit" data-id="${u.id}" aria-label="Unit umbenennen">${I.edit}</button></div>
-      ${ws.length ? `<div class="row wrap"><button class="btn" data-a="practice-unit" data-id="${u.id}">Diese Unit üben</button>
+        <div style="flex:1"><p class="g-eyebrow">${esc(listPath(u))}</p><h1>${esc(u.title)}</h1></div>
+        <button class="iconbtn" data-a="edit-unit" data-id="${u.id}" aria-label="Liste bearbeiten">${I.edit}</button></div>
+      ${ws.length ? `<div class="row wrap"><button class="btn" data-a="practice-unit" data-id="${u.id}">Diese Liste üben</button>
         <button class="btn ghost" data-a="bulk" data-unit="${u.id}">Viele Wörter eintragen</button>
         <span class="muted">${ws.length} ${ws.length === 1 ? "Wort" : "Wörter"}</span></div>
         <ul class="wordlist">${ws.map((w) => wordRow(w)).join("")}</ul>` : emptyWords(u.id)}
@@ -731,10 +798,10 @@
       </tbody></table></div>`;
   }
   function bulkSheet(preUnit) {
-    const unit = preUnit || S.settings.lastUnit || S.units[0].id;
+    const unit = preUnit || defaultListValue();
     sheet(`<form class="stack" data-form="bulk" autocomplete="off">
       <div class="row between"><h2>Viele Wörter eintragen</h2><button type="button" class="iconbtn" data-a="close" aria-label="Schließen">${I.close}</button></div>
-      <label class="field"><span>In welche Unit?</span><select name="unit" id="bulk-unit">${unitOptions(unit)}</select></label>
+      <label class="field"><span>In welche Liste?</span><select name="unit" id="bulk-unit">${unitOptions(unit)}</select></label>
       <label class="field"><span>Ein Wort pro Zeile: Englisch ; Deutsch ; Beispielsatz oder Erläuterung (freiwillig)</span>
         <textarea name="text" id="bulk-text" rows="8" lang="en" autocapitalize="off" spellcheck="false" placeholder="beach ; Strand&#10;(to) meet ; kennenlernen, treffen ; Nice to meet you!&#10;seagull = Möwe"></textarea></label>
       <p class="hint">Trennen geht mit <b>;</b>, mit <b>=</b> oder mit einem Strich mit Leerzeichen davor und danach. Du kannst auch zwei oder drei Spalten aus Excel oder Google Tabellen hineinkopieren.</p>
@@ -751,9 +818,9 @@
     const b = $("#bulk-go"); b.disabled = !ok; b.textContent = ok ? `${ok} ${ok === 1 ? "Wort" : "Wörter"} übernehmen` : "Wörter übernehmen";
   }
   function bulkSave(f) {
-    const unit = f.unit.value;
-    const rows = parseBulk(f.text.value, unit).filter((r) => r.status === "ok");
+    const rows = parseBulk(f.text.value, f.unit.value).filter((r) => r.status === "ok");
     if (!rows.length) return;
+    const unit = resolveList(f.unit.value);
     const t = today(), base = Date.now();
     rows.forEach((r, i) => { const w = newWord(r.en, r.de, unit, r.ex, t); w.created = base + i; S.words.push(w); });
     S.settings.lastUnit = unit;
@@ -791,13 +858,32 @@
     const page = file.match(/^\s*(\d+)/);
     return page ? "Vokabeln: Seite " + page[1] : file.replace(/[_]+/g, " ").trim();
   }
+  // Ordner im Repository: "Klasse 5/Unit 2/…" oder "5. Klasse/Unit 2/…"
+  function assignForPath(path) {
+    const dirs = path.split("/").slice(0, -1).join("/");
+    const km = dirs.match(/(?:^|\/)\s*(\d{1,2})\s*\.?\s*klasse|klasse\s*(\d{1,2})/i);
+    const nm = dirs.match(/unit\s*(\d{1,2})/i);
+    const k = km ? Number(km[1] || km[2]) : null;
+    return { k: k && CLASSES.includes(k) ? k : null, n: nm ? Number(nm[1]) : null };
+  }
   function unitForPath(path) {
     const title = titleForPath(path);
-    let u = S.units.find((x) => x.title.trim().toLowerCase() === title.toLowerCase());
+    let a = assignForPath(path);
+    // Dateien ganz ohne Ordner: so wie bisher Klasse 5 · Unit 1 (alle bisher hochgeladenen Listen gehören dorthin)
+    if (a.k == null && a.n == null) a = { k: 5, n: 1 };
+    const sameTitle = (x) => x.group === "buch" && x.title.trim().toLowerCase() === title.toLowerCase();
+    let u = S.units.find((x) => x.group === "buch" && x.src === path);
+    if (!u && a.k && a.n != null) u = S.units.find((x) => sameTitle(x) && x.k === a.k && (x.n || 0) === a.n);
+    if (!u && !(a.k && a.n != null)) u = S.units.find((x) => sameTitle(x) && x.k === (a.k || S.settings.klasse));
     if (!u) {
-      u = { id: "u-" + uid(), title, group: "buch", active: true };
-      S.units.splice(S.units.filter((x) => x.group === "buch").length, 0, u);
+      u = { id: "u-" + uid(), title, group: "buch", active: true, k: a.k || S.settings.klasse, n: a.n != null ? a.n : 0 };
+      S.units.push(u);
+    } else if (!u.manual) {
+      // Ordner im Repository haben Vorrang, außer die Liste wurde in der App von Hand verschoben
+      if (a.k) u.k = a.k;
+      if (a.n != null) u.n = a.n;
     }
+    u.src = path;
     return u;
   }
   function mergeFile(text, path) {
@@ -866,7 +952,7 @@
     const when = st.last ? new Date(st.last).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "noch nie";
     return `<div class="panel stack"><h3>Vokabeln automatisch laden</h3>
       ${on ? `<p class="small">${st.error ? `<span class="warn" style="display:inline">${esc(st.error)}</span>` : `Verbunden mit <b>${esc(st.repo)}</b>. ${st.count != null ? st.count + (st.count === 1 ? " Datei" : " Dateien") + ". " : ""}`}Zuletzt geprüft: ${when}.</p>
-        <p class="muted small">Neue oder geänderte Vokabeln kommen beim Öffnen der App von selbst. Jede Datei wird eine eigene Liste, z. B. „221_Vokabeln.csv“ → „Vokabeln: Seite 221“.</p>
+        <p class="muted small">Neue oder geänderte Vokabeln kommen beim Öffnen der App von selbst. Jede Datei wird eine eigene Liste, die Ordner bestimmen Klasse und Unit: „Klasse 5/Unit 2/230_Vokabeln.csv“ → Klasse 5 · Unit 2 · „Vokabeln: Seite 230“. Dateien ganz ohne Ordner landen wie bisher in Klasse 5 · Unit 1.</p>
         <div class="row wrap"><button class="btn" data-a="sync-now">Jetzt abrufen</button><button class="btn ghost" data-a="sync-off">Verbindung trennen</button></div>`
       : `<p class="muted small">Hier kann ein Erwachsener die App mit einem privaten GitHub-Repository verbinden. Dann erscheinen neue Vokabel-Listen automatisch.</p>
         <form class="stack" data-form="sync">
@@ -909,18 +995,45 @@
 
   function unitOptions(sel) {
     const opt = (u) => `<option value="${u.id}" ${u.id === sel ? "selected" : ""}>${esc(u.title)}</option>`;
-    return `<optgroup label="Mein Englischbuch">${bookUnits().map(opt).join("")}</optgroup>
-      <optgroup label="Extra-Wortschatz">${S.units.filter((u) => u.group === "extra").map(opt).join("")}</optgroup>`;
+    const k = S.settings.klasse;
+    const groups = [];
+    unitNumbers(k).forEach((n) => {
+      const lists = listsOf(k, n);
+      const own = lists.some((u) => /^eigene wörter$/i.test(u.title));
+      if (!lists.length && n === 0) return;
+      const newVal = "new:" + k + ":" + n;
+      groups.push(`<optgroup label="Klasse ${k} · ${unitLabel(n)}">${lists.map(opt).join("")}${own ? "" : `<option value="${newVal}" ${sel === newVal ? "selected" : ""}>Eigene Wörter (${unitLabel(n)})</option>`}</optgroup>`);
+    });
+    // Listen anderer Klassen (z. B. Wiederholung)
+    CLASSES.filter((x) => x !== k).forEach((kk) => unitNumbers(kk).forEach((n) => {
+      const lists = listsOf(kk, n); if (lists.length) groups.push(`<optgroup label="Klasse ${kk} · ${unitLabel(n)}">${lists.map(opt).join("")}</optgroup>`);
+    }));
+    groups.push(`<optgroup label="Extra-Wortschatz">${S.units.filter((u) => u.group === "extra").map(opt).join("")}</optgroup>`);
+    return groups.join("");
+  }
+  // "new:k:n" -> Liste "Eigene Wörter" in dieser Unit anlegen
+  function resolveList(v) {
+    if (!String(v).startsWith("new:")) return v;
+    const [, k, n] = v.split(":").map(Number);
+    let u = listsOf(k, n).find((x) => /^eigene wörter$/i.test(x.title));
+    if (!u) { u = { id: "u-" + uid(), title: "Eigene Wörter", group: "buch", active: true, k, n }; S.units.push(u); }
+    return u.id;
+  }
+  function defaultListValue() {
+    if (unitById(S.settings.lastUnit)) return S.settings.lastUnit;
+    const k = S.settings.klasse, n = firstUnitWithLists(k) > 0 ? firstUnitWithLists(k) : 1;
+    const own = listsOf(k, n).find((x) => /^eigene wörter$/i.test(x.title));
+    return own ? own.id : "new:" + k + ":" + n;
   }
   function wordSheet(w, preset) {
     const isNew = !w;
-    const unit = w ? w.unit : (preset.unit || S.settings.lastUnit || S.units[0].id);
+    const unit = w ? w.unit : (preset.unit || defaultListValue());
     sheet(`<form class="stack" data-form="word" autocomplete="off">
       <div class="row between"><h2>${isNew ? "Neues Wort" : "Wort ändern"}</h2><button type="button" class="iconbtn" data-a="close" aria-label="Schließen">${I.close}</button></div>
       <label class="field"><span>Englisch</span><input name="en" lang="en" required autocapitalize="off" spellcheck="false" value="${esc(w ? w.en : preset.en || "")}"></label>
       <label class="field"><span>Deutsch</span><input name="de" required value="${esc(w ? w.de : "")}">
         <p class="hint">Mehrere Bedeutungen mit Komma trennen, zum Beispiel: nett, schön</p></label>
-      <label class="field"><span>Unit</span><select name="unit">${unitOptions(unit)}</select></label>
+      <label class="field"><span>Liste</span><select name="unit">${unitOptions(unit)}</select></label>
       <label class="field"><span>Beispielsatz (freiwillig)</span><input name="ex" lang="en" value="${esc(w ? w.ex : "")}"></label>
       <p class="warn" id="wmsg" role="alert"></p>
       <div class="row wrap">${isNew
@@ -931,11 +1044,14 @@
       f.addEventListener("submit", (e) => {
         e.preventDefault();
         const go2 = (e.submitter && e.submitter.value) || "close";
-        const en = f.en.value.trim(), de = f.de.value.trim(), u = f.unit.value, ex = f.ex.value.trim();
+        const en = f.en.value.trim(), de = f.de.value.trim(), ex = f.ex.value.trim();
+        let u = f.unit.value;
         const msg = wrap.querySelector("#wmsg");
         if (!en || !de) { msg.textContent = "Bitte Englisch und Deutsch ausfüllen."; (en ? f.de : f.en).focus(); return; }
         const dup = S.words.find((x) => x.unit === u && x.id !== (w && w.id) && norm(x.en, "en") === norm(en, "en"));
-        if (dup) { msg.textContent = "„" + dup.en + "“ steht schon in dieser Unit."; f.en.focus(); return; }
+        if (dup) { msg.textContent = "„" + dup.en + "“ steht schon in dieser Liste."; f.en.focus(); return; }
+        u = resolveList(u);
+        if (f.unit.value !== u) { f.unit.innerHTML = unitOptions(u); }
         if (isNew) { S.words.push(newWord(en, de, u, ex)); }
         else { Object.assign(w, { en, de, unit: u, ex }); }
         S.settings.lastUnit = u;
@@ -950,19 +1066,27 @@
       setTimeout(() => (f.en.value ? f.de : f.en).focus(), 50);
     });
   }
-  function unitSheet(u) {
-    const isNew = !u;
+  function unitSheet(u, preset) {
+    const isNew = !u; preset = preset || {};
+    const isBook = isNew || u.group === "buch";
+    const k0 = u ? u.k : (preset.k || S.settings.klasse), n0 = u ? (u.n || 0) : (preset.n != null ? preset.n : 1);
+    const unitOpts = (k, sel) => { const nums = unitNumbers(k); if (!nums.includes(0)) nums.push(0); if (!nums.includes(sel)) nums.push(sel); return nums.filter((n) => n > 0).concat(0).map((n) => `<option value="${n}" ${n === sel ? "selected" : ""}>${unitLabel(n)}</option>`).join(""); };
     sheet(`<form class="stack" data-form="unit">
-      <div class="row between"><h2>${isNew ? "Neue Unit" : "Unit umbenennen"}</h2><button type="button" class="iconbtn" data-a="close" aria-label="Schließen">${I.close}</button></div>
-      <label class="field"><span>Name</span><input name="t" required maxlength="40" value="${esc(u ? u.title : "Unit " + (S.units.filter((x) => x.group === "buch").length))}"></label>
+      <div class="row between"><h2>${isNew ? "Neue Liste" : "Liste bearbeiten"}</h2><button type="button" class="iconbtn" data-a="close" aria-label="Schließen">${I.close}</button></div>
+      <label class="field"><span>Name</span><input name="t" required maxlength="40" value="${esc(u ? u.title : "Eigene Wörter")}"></label>
+      ${isBook ? `<div class="row wrap" style="align-items:flex-start">
+        <label class="field" style="flex:1"><span>Klasse</span><select name="k">${CLASSES.map((k) => `<option value="${k}" ${k === k0 ? "selected" : ""}>Klasse ${k}</option>`).join("")}</select></label>
+        <label class="field" style="flex:1"><span>Unit</span><select name="n">${unitOpts(k0, n0)}</select></label></div>` : ""}
       <div class="row wrap"><button class="btn" type="submit">Speichern</button>
-      ${!isNew ? `<button class="btn no" type="button" data-a="del-unit" data-id="${u.id}">Unit löschen</button>` : ""}</div></form>`,
+      ${!isNew ? `<button class="btn no" type="button" data-a="del-unit" data-id="${u.id}">Liste löschen</button>` : ""}</div></form>`,
     (wrap) => {
       const f = wrap.querySelector("form");
+      if (f.k) f.k.addEventListener("change", () => { f.n.innerHTML = unitOpts(Number(f.k.value), Number(f.n.value)); });
       f.addEventListener("submit", (e) => {
         e.preventDefault(); const t = f.t.value.trim(); if (!t) return;
-        if (isNew) { const id = "u-" + uid(); S.units.splice(S.units.filter((x) => x.group === "buch").length, 0, { id, title: t, group: "buch", active: true }); }
-        else u.title = t;
+        const k = f.k ? Number(f.k.value) : undefined, n = f.n ? Number(f.n.value) : undefined;
+        if (isNew) { const id = "u-" + uid(); S.units.push({ id, title: t, group: "buch", active: true, k, n }); S.settings.klasse = k; openUnits.add(k + ":" + n); closedUnits.delete(k + ":" + n); save(); closeSheet(); go("unit", id); return; }
+        u.title = t; if (isBook) { u.k = k; u.n = n; u.manual = true; }
         save(); closeSheet(); render();
       });
       f.t.focus(); f.t.select();
@@ -1014,14 +1138,21 @@
       }
       case "open": go("unit", id); break;
       case "toggle": { const u = unitById(id); u.active = el.checked; save(); render(); break; }
-      case "new-unit": unitSheet(null); break;
+      case "new-unit": unitSheet(null, { k: el.dataset.k ? Number(el.dataset.k) : undefined, n: el.dataset.n != null ? Number(el.dataset.n) : undefined }); break;
+      case "toggle-unit": {
+        const key = el.dataset.key; const isOpen = el.getAttribute("aria-expanded") === "true";
+        if (isOpen) { openUnits.delete(key); closedUnits.add(key); } else { openUnits.add(key); closedUnits.delete(key); }
+        render(); break;
+      }
+      case "practice-u": buildQuiz("u:" + el.dataset.key); break;
       case "edit-unit": unitSheet(unitById(id)); break;
       case "del-unit": {
         const u = unitById(id); const n = wordsOf(id).length;
-        if (await confirmBox("Unit löschen?", "„" + u.title + "“ und " + n + " " + (n === 1 ? "Wort" : "Wörter") + " darin werden gelöscht.", "Löschen", true)) {
+        if (await confirmBox("Liste löschen?", "„" + u.title + "“ und " + n + " " + (n === 1 ? "Wort" : "Wörter") + " darin werden gelöscht.", "Löschen", true)) {
           S.units = S.units.filter((x) => x.id !== id); S.words = S.words.filter((w) => w.unit !== id);
           if (S.settings.quiz.source === id) S.settings.quiz.source = "due";
-          if (S.settings.lastUnit === id) S.settings.lastUnit = S.units[0] && S.units[0].id;
+          if (S.settings.lastUnit === id) S.settings.lastUnit = "";
+          closeSheet();
           save(); go("woerter");
         }
         break;
@@ -1082,6 +1213,11 @@
   document.addEventListener("change", (e) => {
     if (e.target.id === "importfile" && e.target.files[0]) doImport(e.target.files[0]);
     if (e.target.id === "bulk-unit") bulkRefresh();
+    if (e.target.id === "klasse-sel") {
+      S.settings.klasse = Number(e.target.value);
+      const src = S.settings.quiz.source; if (String(src).startsWith("u:") || (unitById(src) && unitById(src).group === "buch")) S.settings.quiz.source = "due";
+      S.settings.lastUnit = ""; save(); render();
+    }
     if (e.target.id === "bulk-file" && e.target.files[0]) {
       const rd = new FileReader();
       rd.onload = () => { const t = $("#bulk-text"); t.value = (t.value.trim() ? t.value.trim() + "\n" : "") + String(rd.result).replace(/^\uFEFF/, ""); bulkRefresh(); };
@@ -1134,7 +1270,7 @@
   window.addEventListener("appinstalled", () => { installEvt = null; toast("Installiert!"); });
 
   /* ---------- Updates ---------- */
-  const APP_VERSION = "8 (21.11.2026)";
+  const APP_VERSION = "9 (01.12.2026)";
   let updateReady = false;
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     const hadController = !!navigator.serviceWorker.controller;

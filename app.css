@@ -422,3 +422,29 @@ mark { background: #FFE9A8; color: inherit; border-radius: 4px; padding: 0 2px; 
 .bstat.ok { background: #DDF6EF; color: #0B6E5A; }
 .bstat.dup { background: var(--paper); color: var(--ink-soft); }
 .bstat.incomplete { background: #FDE3E3; color: #9E2E2E; }
+
+/* ---------- Klasse und Units ---------- */
+.kl-sel select { min-height: 44px; padding: 0 36px 0 14px; border: 2px solid var(--line); border-radius: 999px; background: #fff; font-family: var(--display); font-weight: 600; font-size: 17px; color: var(--ink); }
+.group-title .kl-sel { margin-left: auto; }
+.uboxes { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
+.ubox { background: var(--card); border-radius: var(--r-lg); padding: 6px 8px; }
+.ubox.empty-u { background: transparent; border: 2px dashed var(--line); }
+.ubox-head { display: flex; align-items: center; gap: 10px; padding-right: 8px; }
+.ubox-t { flex: 1; min-width: 0; border: 0; background: none; text-align: left; padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
+.ubox-t .name { font-family: var(--display); font-weight: 600; font-size: 23px; }
+.ubox-t .sub { font-size: 15px; color: var(--ink-soft); }
+.ubox-t .name::before { content: "▸ "; color: var(--ink-soft); font-size: 18px; }
+.ubox.open .ubox-t .name::before { content: "▾ "; }
+.ubox.empty-u .ubox-t .name::before { content: ""; }
+.ubox-t[disabled] { cursor: default; }
+.ubox .bar { width: 100%; }
+.small-btn { min-height: 42px; font-size: 17px; padding: 0 18px; }
+.unitlist.inner { margin: 0 0 8px; padding: 0 4px; gap: 6px; }
+.unitlist.inner .unit { background: var(--paper); padding: 10px 14px; }
+.unitlist.inner .unit .name { font-size: 18px; }
+.q-unit { display: flex; flex-direction: column; gap: 8px; }
+.q-lists { padding-left: 16px; border-left: 3px solid var(--line); }
+.chip.small { min-height: 38px; font-size: 15px; padding: 0 12px; }
+.q-extra summary { cursor: pointer; font-weight: 700; color: var(--ink-soft); padding: 6px 0; }
+.q-extra .chips { margin-top: 8px; }
+.q-unit > .chip { align-self: flex-start; }
