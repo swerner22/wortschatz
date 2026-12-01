@@ -433,9 +433,14 @@ mark { background: #FFE9A8; color: inherit; border-radius: 4px; padding: 0 2px; 
 .ubox-t { flex: 1; min-width: 0; border: 0; background: none; text-align: left; padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
 .ubox-t .name { font-family: var(--display); font-weight: 600; font-size: 23px; }
 .ubox-t .sub { font-size: 15px; color: var(--ink-soft); }
-.ubox-t .name::before { content: "▸ "; color: var(--ink-soft); font-size: 18px; }
-.ubox.open .ubox-t .name::before { content: "▾ "; }
-.ubox.empty-u .ubox-t .name::before { content: ""; }
+/* Einheitlicher Auf-/Zuklapp-Pfeil: gefülltes Dreieck, zeigt nach rechts, geöffnet nach unten */
+.ubox-t .name, .q-extra summary { display: inline-flex; align-items: center; gap: 10px; }
+.ubox-t .name::before, .q-extra summary::before {
+  content: ""; flex: none; width: 13px; height: 15px; background: var(--ink-soft);
+  clip-path: polygon(0 0, 100% 50%, 0 100%); transition: transform .15s;
+}
+.ubox.open .ubox-t .name::before, .q-extra[open] summary::before { transform: rotate(90deg); }
+.ubox.empty-u .ubox-t .name::before { content: none; }
 .ubox-t[disabled] { cursor: default; }
 .ubox .bar { width: 100%; }
 .small-btn { min-height: 42px; font-size: 17px; padding: 0 18px; }
@@ -445,6 +450,8 @@ mark { background: #FFE9A8; color: inherit; border-radius: 4px; padding: 0 2px; 
 .q-unit { display: flex; flex-direction: column; gap: 8px; }
 .q-lists { padding-left: 16px; border-left: 3px solid var(--line); }
 .chip.small { min-height: 38px; font-size: 15px; padding: 0 12px; }
-.q-extra summary { cursor: pointer; font-weight: 700; color: var(--ink-soft); padding: 6px 0; }
+.q-extra summary { cursor: pointer; font-weight: 700; color: var(--ink-soft); padding: 6px 0; list-style: none; }
+.q-extra summary::-webkit-details-marker { display: none; }
+.q-extra summary::marker { content: ""; }
 .q-extra .chips { margin-top: 8px; }
 .q-unit > .chip { align-self: flex-start; }
