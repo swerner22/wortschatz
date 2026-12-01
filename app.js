@@ -1270,7 +1270,7 @@
   window.addEventListener("appinstalled", () => { installEvt = null; toast("Installiert!"); });
 
   /* ---------- Updates ---------- */
-  const APP_VERSION = "10 (01.12.2026)";
+  const APP_VERSION = "11 (01.12.2026)";
   let updateReady = false;
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     const hadController = !!navigator.serviceWorker.controller;
