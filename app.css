@@ -462,3 +462,7 @@ mark { background: #FFE9A8; color: inherit; border-radius: 4px; padding: 0 2px; 
 .q-extra summary::marker { content: ""; }
 .q-extra .chips { margin-top: 8px; }
 .q-unit > .chip { align-self: flex-start; }
+.q-pages { margin-left: 4px; }
+.q-pages summary { font-size: 16px; }
+.q-sum { background: var(--paper); border-radius: var(--r-md); padding: 12px 14px; font-size: 16px; }
+.q-sum .linkbtn { padding: 0 4px; }

@@ -69,6 +69,14 @@
       if (!unitById(S.settings.lastUnit)) S.settings.lastUnit = "";
       S.structure = 2;
     }
+    // Ab Version 12: beliebig viele Listen gleichzeitig üben
+    const q = S.settings.quiz;
+    if (!Array.isArray(q.sel)) {
+      q.sel = [];
+      if (String(q.source).startsWith("u:")) { const [, k, n] = q.source.split(":").map(Number); q.sel = S.units.filter((u) => u.group === "buch" && u.k === k && (u.n || 0) === n).map((u) => u.id); }
+      else if (q.source !== "due" && unitById(q.source)) q.sel = [q.source];
+      q.source = q.sel.length ? "sel" : "due";
+    }
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(S)); }
@@ -252,28 +260,40 @@
   }
 
   /* ---------- Üben (Einstellungen) ---------- */
+  const selWords = () => { const ids = new Set(S.settings.quiz.sel.filter((id) => unitById(id))); return S.words.filter((w) => ids.has(w.unit)); };
   function vUeben() {
     const q = S.settings.quiz, k = S.settings.klasse;
     const due = dueWords().length;
     if (!S.words.length) return `<div class="stack"><h1>Üben</h1>${emptyWords()}</div>`;
-    const chip = (key, val, label, cls) => `<button class="chip ${cls || ""}" data-a="qset" data-k="${key}" data-v="${esc(val)}" aria-pressed="${String(q[key]) === String(val)}">${label}</button>`;
+    const chip = (key, val, label) => `<button class="chip" data-a="qset" data-k="${key}" data-v="${esc(val)}" aria-pressed="${String(q[key]) === String(val)}">${label}</button>`;
+    const useSel = q.source === "sel";
+    const sel = new Set(useSel ? q.sel : []);
+    const listChip = (u) => `<button class="chip small" data-a="qsel" data-id="${u.id}" aria-pressed="${sel.has(u.id)}">${esc(shortTitle(u.title))} (${wordsOf(u.id).length})</button>`;
     const units = unitNumbers(k).filter((n) => unitWordsOf(k, n).length);
-    // Ausgewählte Unit (auch wenn eine einzelne Liste daraus gewählt ist)
-    const selList = unitById(q.source);
-    const selUnit = String(q.source).startsWith("u:") ? Number(q.source.split(":")[2]) : (selList && selList.group === "buch" && selList.k === k ? (selList.n || 0) : null);
     const unitBlocks = units.map((n) => {
       const lists = listsOf(k, n).filter((u) => wordsOf(u.id).length);
-      const open = selUnit === n;
-      return `<div class="q-unit">${chip("source", "u:" + k + ":" + n, "Ganze " + unitLabel(n) + " (" + unitWordsOf(k, n).length + ")")}
-        ${open && lists.length > 1 ? `<div class="chips q-lists">${lists.map((u) => chip("source", u.id, esc(shortTitle(u.title)) + " (" + wordsOf(u.id).length + ")", "small")).join("")}</div>` : ""}</div>`;
+      const picked = lists.filter((u) => sel.has(u.id)).length;
+      const all = picked === lists.length;
+      const part = picked > 0 && !all;
+      return `<div class="q-unit">
+        <button class="chip" data-a="qunit" data-key="${k}:${n}" aria-pressed="${all}">${all ? "✓ " : ""}${unitLabel(n)} komplett (${unitWordsOf(k, n).length})</button>
+        ${lists.length > 1 ? `<details class="q-extra q-pages" data-key="${k}:${n}" ${part ? "open" : ""}><summary>Einzelne Seiten${picked ? ` · ${picked} von ${lists.length} gewählt` : ""}</summary><div class="chips">${lists.map(listChip).join("")}</div></details>` : ""}
+      </div>`;
     }).join("");
     const extras = S.units.filter((u) => u.group === "extra" && wordsOf(u.id).length);
+    const extraPicked = extras.filter((u) => sel.has(u.id)).length;
+    const nSel = useSel ? q.sel.filter((id) => unitById(id) && wordsOf(id).length).length : 0;
+    const nWords = useSel ? selWords().length : due;
+    const summary = useSel
+      ? (nSel ? `<b>${nSel} ${nSel === 1 ? "Liste" : "Listen"} ausgewählt</b> mit ${nWords} Wörtern. <button class="linkbtn" data-a="qclear">Auswahl löschen</button>` : "Noch nichts ausgewählt. Tippe Units oder Seiten an.")
+      : `<b>Fällige Wörter</b>: ${due} ${due === 1 ? "Wort ist" : "Wörter sind"} heute dran.`;
     return `<div class="stack">
       <div class="row between wrap"><h1>Üben</h1>${classSelect("klasse-sel")}</div>
       <div class="panel stack"><h3>Was möchtest du üben?</h3>
         <div class="chips">${chip("source", "due", "Fällige Wörter (" + due + ")")}</div>
-        ${units.length ? `<p class="muted small">Englischbuch, Klasse ${k}. Tippe auf eine Unit, dann kannst du auch einzelne Seiten wählen.</p>${unitBlocks}` : `<p class="muted small">In Klasse ${k} gibt es noch keine Vokabeln.</p>`}
-        ${extras.length ? `<details class="q-extra" ${selList && selList.group === "extra" ? "open" : ""}><summary>Extra-Wortschatz</summary><div class="chips">${extras.map((u) => chip("source", u.id, esc(u.title) + " (" + wordsOf(u.id).length + ")", "small")).join("")}</div></details>` : ""}
+        ${units.length ? `<p class="muted small">Oder wähle aus dem Englischbuch, Klasse ${k}. Du kannst beliebig viele Units und Seiten kombinieren.</p>${unitBlocks}` : `<p class="muted small">In Klasse ${k} gibt es noch keine Vokabeln.</p>`}
+        ${extras.length ? `<details class="q-extra" data-key="extra" ${extraPicked ? "open" : ""}><summary>Extra-Wortschatz${extraPicked ? ` · ${extraPicked} gewählt` : ""}</summary><div class="chips">${extras.map((u) => `<button class="chip small" data-a="qsel" data-id="${u.id}" aria-pressed="${sel.has(u.id)}">${esc(u.title)} (${wordsOf(u.id).length})</button>`).join("")}</div></details>` : ""}
+        <p class="q-sum">${summary}</p>
       </div>
       <div class="panel stack"><h3>Wie?</h3>
         <div class="chips">${chip("mode", "mix", "Gemischt")}${chip("mode", "card", "Karteikarte")}${chip("mode", "choice", "Auswählen")}${chip("mode", "type", "Schreiben")}</div></div>
@@ -281,19 +301,33 @@
         <div class="chips">${chip("dir", "mix", "Gemischt")}${chip("dir", "en-de", "Englisch → Deutsch")}${chip("dir", "de-en", "Deutsch → Englisch")}</div></div>
       <div class="panel stack"><h3>Wie viele Wörter?</h3>
         <div class="chips">${chip("len", 10, "10")}${chip("len", 20, "20")}${chip("len", 0, "Alle")}</div></div>
-      <button class="btn big" data-a="start-quiz">Übung starten</button>
+      <button class="btn big" data-a="start-quiz" ${nWords ? "" : "disabled"}>Übung starten${nWords ? "" : ""}</button>
     </div>`;
+  }
+  // Auswahl merken, Details-Klappzustand bleibt beim Neuzeichnen erhalten
+  function toggleSel(ids, on) {
+    const q = S.settings.quiz;
+    if (q.source !== "sel") { q.source = "sel"; q.sel = []; }
+    const set = new Set(q.sel.filter((id) => unitById(id)));
+    ids.forEach((id) => (on ? set.add(id) : set.delete(id)));
+    q.sel = [...set];
+    save();
+    const openKeys = new Set([...document.querySelectorAll("details.q-extra[open]")].map((d) => d.dataset.key));
+    const y = window.scrollY; render();
+    document.querySelectorAll("details.q-extra").forEach((d) => { if (openKeys.has(d.dataset.key)) d.open = true; });
+    window.scrollTo(0, y);
   }
 
   function buildQuiz(source) {
     const q = S.settings.quiz; source = source || q.source;
     let pool;
     if (source === "due") pool = dueWords();
+    else if (source === "sel") pool = selWords();
     else if (String(source).startsWith("u:")) { const [, k, n] = source.split(":").map(Number); pool = unitWordsOf(k, n); }
     else pool = wordsOf(source);
     if (!pool.length) {
       if (source === "due") { toast("Gerade ist nichts fällig. Wähl eine Unit aus."); go("ueben"); }
-      else toast("Hier stehen noch keine Wörter.");
+      else toast(source === "sel" ? "Wähl zuerst eine Unit oder Seite aus." : "Hier stehen noch keine Wörter.");
       return;
     }
     // Wörter aus niedrigen Fächern zuerst, sonst zufällig
@@ -1181,6 +1215,13 @@
         S.settings.quiz[k] = v; save(); render(); break;
       }
       case "start-quiz": buildQuiz(); break;
+      case "qsel": { const on = el.getAttribute("aria-pressed") !== "true"; toggleSel([id], on); break; }
+      case "qunit": {
+        const [k, n] = el.dataset.key.split(":").map(Number);
+        const ids = listsOf(k, n).filter((u) => wordsOf(u.id).length).map((u) => u.id);
+        toggleSel(ids, el.getAttribute("aria-pressed") !== "true"); break;
+      }
+      case "qclear": S.settings.quiz.sel = []; save(); render(); break;
       case "quick": buildQuiz("due"); break;
       case "practice-unit": buildQuiz(id); break;
       case "quit":
@@ -1215,7 +1256,6 @@
     if (e.target.id === "bulk-unit") bulkRefresh();
     if (e.target.id === "klasse-sel") {
       S.settings.klasse = Number(e.target.value);
-      const src = S.settings.quiz.source; if (String(src).startsWith("u:") || (unitById(src) && unitById(src).group === "buch")) S.settings.quiz.source = "due";
       S.settings.lastUnit = ""; save(); render();
     }
     if (e.target.id === "bulk-file" && e.target.files[0]) {
@@ -1270,7 +1310,7 @@
   window.addEventListener("appinstalled", () => { installEvt = null; toast("Installiert!"); });
 
   /* ---------- Updates ---------- */
-  const APP_VERSION = "11 (01.12.2026)";
+  const APP_VERSION = "12 (02.12.2026)";
   let updateReady = false;
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     const hadController = !!navigator.serviceWorker.controller;
